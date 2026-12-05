@@ -59,15 +59,11 @@ load_issue_seeds() {
 # Function to create a GitHub issue from a JSON issue object
 create_issue_from_json() {
     local issue_json="$1"
-    
-    # Extract issue properties with proper error handling
-    local id=$(echo "$issue_json" | jq -r '.id // empty') 
-    local title=$(echo "$issue_json" | jq -r '.title // empty')
-    local body=$(echo "$issue_json" | jq -r '.body // empty')
-    # local labels=$(echo "$issue_json" | jq -r '.labels // [] | join(",")') 
-    local labels=$(echo "$issue_json" | jq -r '.labels // empty') 
-    local milestone=$(echo "$issue_json" | jq -r '.milestone // empty')
-    local parent=$(echo "$issue_json" | jq -r '.parent // empty')
+
+    local id title body labels milestone parent issue_type
+    IFS=$'\037' read -r id title body labels milestone parent issue_type <<EOF
+$(printf '%s' "$issue_json" | jq -r '[.id // "", .title // "", .body // "", .labels // "", .milestone // "", .parent // "", .type // ""] | join("\u001f")')
+EOF
     
     # Validate required fields
     if [[ -z "$title" ]]; then
@@ -77,21 +73,17 @@ create_issue_from_json() {
     
     echo "Creating issue: $title"
     
-    # Build the gh issue create command
-    local cmd="gh issue create --title \"$title\" --body \"$body\""
-            
-    # Add labels if provided
+    local gh_args=(issue create --title "$title" --body "$body")
+
     if [[ -n "$labels" && "$labels" != "" ]]; then
-        cmd="$cmd --label \"$labels\""
+        gh_args+=(--label "$labels")
     fi
-    
-    # Add milestone if provided
+
     if [[ -n "$milestone" && "$milestone" != "null" ]]; then
-        cmd="$cmd --milestone \"$milestone\""
+        gh_args+=(--milestone "$milestone")
     fi
-    
-    # Execute the command to create the issue
-    issue_url=$(eval "$cmd")
+
+    issue_url=$(gh "${gh_args[@]}")
     
     # Check if issue was created successfully
     if [[ $? -eq 0 ]]; then
@@ -102,9 +94,6 @@ create_issue_from_json() {
 
         # Modify the URL to create the related API URL
         api_url=$(echo "/repos/$issue_url" | sed 's/https:\/\/github.com\///')
-
-        # Set the issue Type based on the JSON "type" field
-        issue_type=$(echo "$issue_json" | jq -r '.type // empty')
 
         # Use the GitHub CLI to call the api_url and apply the issue_type
         echo "Setting issue type to: $issue_type"
@@ -153,22 +142,14 @@ if [[ "$1" == "" || "$1" == "--seed-all" ]]; then
   issue_seeds_json=$(load_issue_seeds)
 
   if [[ $? -eq 0 ]]; then
-      echo "Successfully loaded $(echo "$issue_seeds_json" | jq 'length') issue seeds."
-      
-      # Initialize an array for parent issue numbers
+      issue_count=$(printf '%s' "$issue_seeds_json" | jq 'length')
+      echo "Successfully loaded $issue_count issue seeds."
+
       declare -a parent_issue_numbers=()
 
-      # Loop through each issue in the JSON array
-      for i in $(seq 0 $(( $(echo "$issue_seeds_json" | jq 'length') - 1 ))); do
-          # Extract the issue object
-          issue=$(echo "$issue_seeds_json" | jq ".[$i]")
-          
-          # Create issue from the JSON object
+      while IFS= read -r issue; do
           create_issue_from_json "$issue"
-          
-          # Optional: Add a small delay between issue creation to avoid rate limits
-          # sleep 1
-      done
+      done < <(printf '%s' "$issue_seeds_json" | jq -c '.[]')
   else
       echo "Failed to load issue seeds JSON"
       exit 1
